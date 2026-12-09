@@ -8,7 +8,9 @@ hand repeats all of that as output tokens; this script builds it instead.
 
 What it reads:
 - Frontmatter groups: colors, typography, spacing, rounded, and optionally
-  shadows / elevation / motion (any flat map of name: value).
+  shadows / elevation / motion (any flat map of name: value). Motion values are
+  typed by content: `200ms` / `0.2s` -> duration, `cubic-bezier(...)` or a CSS
+  easing keyword -> cubicBezier (a 4-number array), anything else untyped.
 - Markdown tables whose first cell is a `token` in backticks: the Role or Use
   column becomes $description, the Confidence column (or a ✅/⚠️/❓ cell)
   becomes $extensions.anydesign.confidence.
@@ -40,6 +42,17 @@ if hasattr(sys.stdout, "reconfigure"):
 FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 CONFIDENCE_WORDS = (("✅", "high"), ("⚠", "medium"), ("❓", "low"),
                     ("high", "high"), ("medium", "medium"), ("low", "low"))
+DURATION_RE = re.compile(r"^\d+(?:\.\d+)?m?s$")
+NUM = r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+CUBIC_BEZIER_RE = re.compile(rf"^cubic-bezier\({NUM},{NUM},{NUM},{NUM}\)$", re.IGNORECASE)
+# CSS Easing Functions Level 1: the keywords that are cubic Bézier curves.
+EASING_KEYWORDS = {
+    "linear": [0, 0, 1, 1],
+    "ease": [0.25, 0.1, 0.25, 1],
+    "ease-in": [0.42, 0, 1, 1],
+    "ease-out": [0, 0, 0.58, 1],
+    "ease-in-out": [0.42, 0, 0.58, 1],
+}
 
 
 def parse_scalar(raw):
@@ -179,7 +192,9 @@ def table_metadata(body):
 
 
 def leaf(value, ttype, name, meta, source):
-    node = {"$value": value, "$type": ttype}
+    node = {"$value": value}
+    if ttype:
+        node["$type"] = ttype
     info = meta.get(name) or (meta.get(value.lower(), {}) if isinstance(value, str) else {})
     if info.get("description"):
         node["$description"] = info["description"]
@@ -192,6 +207,40 @@ def leaf(value, ttype, name, meta, source):
 
 def dimension_type(value):
     return "dimension" if isinstance(value, str) and re.search(r"\d(px|rem|em|%)$", value) else "number"
+
+
+def bezier_points(value):
+    """[x1, y1, x2, y2] for a cubic-bezier() or CSS easing keyword, else None.
+
+    DTCG cubicBezier requires both x coordinates in [0, 1]; a curve outside that
+    range is not a valid easing and is left untyped.
+    """
+    text = value.strip()
+    points = EASING_KEYWORDS.get(text.lower())
+    if points is None:
+        m = CUBIC_BEZIER_RE.match(text)
+        if not m:
+            return None
+        points = [float(g) for g in m.groups()]
+        points = [int(p) if p.is_integer() else p for p in points]
+    if not (0 <= points[0] <= 1 and 0 <= points[2] <= 1):
+        return None
+    return list(points)
+
+
+def motion_leaf(value, name, meta, source):
+    """Type a motion value by what it holds, not by its group."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return leaf(value, "number", name, meta, source)
+    if isinstance(value, str):
+        if DURATION_RE.match(value.strip()):
+            return leaf(value, "duration", name, meta, source)
+        points = bezier_points(value)
+        if points is not None:
+            return leaf(points, "cubicBezier", name, meta, source)
+    print(f"warning: motion.{name} = {value!r} is neither a duration nor a cubic Bézier; "
+          "written without $type", file=sys.stderr)
+    return leaf(value, None, name, meta, source)
 
 
 def build(fm, meta):
@@ -244,12 +293,17 @@ def build(fm, meta):
 
     for key, group, ttype in (("rounded", "radius", "dimension"), ("radius", "radius", "dimension"),
                               ("shadows", "shadow", "shadow"), ("shadow", "shadow", "shadow"),
-                              ("elevation", "shadow", "shadow"), ("motion", "motion", "duration")):
+                              ("elevation", "shadow", "shadow")):
         values = fm.get(key) or {}
         if isinstance(values, dict) and values:
             out.setdefault(group, {}).update(
                 {n: leaf(v, ttype, n, meta, source) for n, v in values.items() if not isinstance(v, dict)}
             )
+
+    motion = fm.get("motion") or {}
+    if isinstance(motion, dict) and motion:
+        out["motion"] = {n: motion_leaf(v, n, meta, source)
+                         for n, v in motion.items() if not isinstance(v, (dict, list))}
 
     out["$extensions"] = {
         "anydesign": {

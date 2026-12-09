@@ -278,6 +278,8 @@ def render_css_value(value, ttype):
         return str(value)
     if isinstance(value, str):
         return value
+    if ttype == "cubicBezier" and isinstance(value, list) and len(value) == 4:
+        return "cubic-bezier(" + ", ".join(str(n) for n in value) + ")"
     return json.dumps(value)
 
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **`build_tokens_json.py` typed every motion token as `duration`**, including
+  `cubic-bezier(...)` easings. Motion values are now typed by content: `200ms` or
+  `0.2s` stays `duration`; `cubic-bezier(x1, y1, x2, y2)` and the CSS easing keywords
+  (`linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`) become DTCG `cubicBezier`
+  with a 4-number array `$value`; bare numbers become `number`; anything else
+  (`linear(...)`, `steps(...)`, a curve with x outside [0, 1]) is written without
+  `$type` and reported on stderr.
+- **`export_for_claude_design.py`** renders a `cubicBezier` array back to
+  `cubic-bezier(...)` in `tokens.css` instead of a JSON array.
+
 ## [0.6.0] - 2026-09-14
 
 ### Changed: token budget
